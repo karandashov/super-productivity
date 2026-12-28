@@ -276,16 +276,18 @@ export const cloneTagMenuTree = (
 export const cloneBoardCfgs = (
   boardCfgs: readonly PluginBoardCfg[] | undefined,
 ): PluginBoardCfg[] =>
-  (boardCfgs ?? []).map((board) => ({
-    ...board,
-    panels: (board.panels ?? []).map((panel) => ({
-      ...panel,
-      taskIds: [...(panel.taskIds ?? [])],
-      includedTagIds: [...(panel.includedTagIds ?? [])],
-      excludedTagIds: [...(panel.excludedTagIds ?? [])],
-      projectIds: panel.projectIds === undefined ? undefined : [...panel.projectIds],
+  structuredClone(
+    (boardCfgs ?? []).map((board) => ({
+      ...board,
+      panels: (board.panels ?? []).map((panel) => ({
+        ...panel,
+        taskIds: [...(panel.taskIds ?? [])],
+        includedTagIds: [...(panel.includedTagIds ?? [])],
+        excludedTagIds: [...(panel.excludedTagIds ?? [])],
+        projectIds: panel.projectIds === undefined ? undefined : [...panel.projectIds],
+      })),
     })),
-  }));
+  );
 
 export const clonePluginStateValue = <T>(value: T): T => structuredClone(value);
 

@@ -749,6 +749,8 @@ export interface PluginBoardsState {
   readonly contractVersion?: 20;
   readonly capabilities?: {
     readonly updateBoardFields: readonly ('panels' | 'cols' | 'boardCols')[];
+    readonly createBoardVersion?: 1;
+    readonly viewsEnabled?: boolean;
   };
   readonly semanticContext?: {
     readonly todayStr: string;
@@ -1058,6 +1060,12 @@ export interface PluginAPI {
    * Feature-detect this method before calling it on older hosts.
    */
   triggerSync(): Promise<void>;
+
+  /** Available only to the SP MCP bridge. Rejects stale snapshots or invalid boards. */
+  createKanbanBoard?(
+    board: PluginBoardCfg,
+    expectedBoards: readonly PluginBoardCfg[],
+  ): Promise<void>;
 
   /**
    * Lists this plugin's sorted, non-empty keys from applied application state.

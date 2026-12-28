@@ -12,6 +12,7 @@ export const createPluginBoardsState = (
   boardCfgs: readonly PluginBoardCfg[] | undefined,
   tagState: TagState | undefined,
   language: string | undefined,
+  viewsEnabled: boolean,
 ): PluginBoardsState => {
   const context = injector.get(ViewCriteriaContextService).ctx();
   const tags = (tagState?.ids ?? [])
@@ -20,7 +21,11 @@ export const createPluginBoardsState = (
   return {
     boardCfgs: cloneBoardCfgs(boardCfgs),
     contractVersion: 20,
-    capabilities: { updateBoardFields: ['panels', 'cols', 'boardCols'] },
+    capabilities: {
+      updateBoardFields: ['panels', 'cols', 'boardCols'],
+      createBoardVersion: 1,
+      viewsEnabled,
+    },
     semanticContext: {
       todayStr: context.todayStr,
       startOfNextDayDiffMs: context.startOfNextDayDiffMs,

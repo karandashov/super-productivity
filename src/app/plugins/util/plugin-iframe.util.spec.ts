@@ -101,6 +101,23 @@ describe('handlePluginMessage()', () => {
     return { frame, parent, source };
   };
 
+  it('routes board creation through the bound iframe method', async () => {
+    const createKanbanBoard = jasmine.createSpy('createKanbanBoard').and.resolveTo();
+    const config = createConfig({
+      createBoundMethods: () => ({ createKanbanBoard }),
+    } as unknown as PluginBridgeService);
+    const { frame, parent, source } = loadGeneratedIframeApi(config);
+    const api = frame.PluginAPI as unknown as {
+      createKanbanBoard: (board: unknown, expected: unknown) => Promise<void>;
+    };
+    const board = { id: 'board' };
+    const pending = api.createKanbanBoard(board, []);
+    const call = parent.postMessage.calls.mostRecent().args[0];
+    await handlePluginMessage({ source, data: call } as unknown as MessageEvent, config);
+    await pending;
+    expect(createKanbanBoard).toHaveBeenCalledOnceWith(board, []);
+  });
+
   for (const fails of [false, true]) {
     it(`routes generated triggerSync to the bound API and ${fails ? 'rejects' : 'resolves'} its result`, async () => {
       let finish!: () => void;

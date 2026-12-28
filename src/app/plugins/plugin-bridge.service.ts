@@ -123,6 +123,7 @@ import { selectTaskRepeatCfgFeatureState } from '../features/task-repeat-cfg/sto
 import { selectMenuTreeState } from '../features/menu-tree/store/menu-tree.selectors';
 import { selectBoardsState } from '../features/boards/store/boards.selectors';
 import { createPluginBoardsState } from './util/plugin-bridge-board-state.util';
+import { createKanbanBoardWriter } from './util/create-kanban-board.util';
 import {
   SimpleCounter,
   SimpleCounterType,
@@ -221,6 +222,7 @@ export class PluginBridgeService implements OnDestroy {
   private readonly _tagStateSig = toSignal(this._store.select(selectTagFeatureState));
   private readonly _taskStateSig = toSignal(this._store.select(selectTaskFeatureState));
   private readonly _boardsStateSig = toSignal(this._store.select(selectBoardsState));
+  readonly #createKanbanBoard = createKanbanBoardWriter(this._store);
 
   public readonly workContextHeaderButtons = computed(() => {
     const ctx = this._activeWorkContextSig();
@@ -281,6 +283,7 @@ export class PluginBridgeService implements OnDestroy {
     getSelectedTask: () => Promise<TaskCopy | null>;
     getFocusedTask: () => Promise<TaskCopy | null>;
     triggerSync: () => Promise<void>;
+    createKanbanBoard?: ReturnType<typeof createKanbanBoardWriter>;
     dispatchAction: (action: { type: string; [key: string]: unknown }) => void;
     executeNodeScript: (
       request: PluginNodeScriptRequest,
@@ -358,6 +361,9 @@ export class PluginBridgeService implements OnDestroy {
 
       // Sync
       triggerSync: () => this._triggerSync(pluginId),
+      ...(pluginId === 'sp-mcp-bridge'
+        ? { createKanbanBoard: this.#createKanbanBoard }
+        : {}),
 
       // Actions
       dispatchAction: (action: { type: string; [key: string]: unknown }) =>
@@ -850,6 +856,7 @@ export class PluginBridgeService implements OnDestroy {
         boardsState?.boardCfgs,
         tagState,
         this._translateService.getCurrentLang() || undefined,
+        globalConfig?.appFeatures?.isBoardsEnabled === true,
       ),
     };
   }

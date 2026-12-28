@@ -72,6 +72,7 @@ const PLUGIN_API_MEMBERS: Record<keyof PluginAPIInterface, true> = {
   downloadFile: true,
   executeNodeScript: true,
   dispatchAction: true,
+  createKanbanBoard: true,
   isWindowFocused: true,
   onWindowFocusChange: true,
   setCounter: true,

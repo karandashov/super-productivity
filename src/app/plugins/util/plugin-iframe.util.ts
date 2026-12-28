@@ -91,6 +91,7 @@ const ALLOWED_IFRAME_API_METHODS = new Set([
   'registerWorkContextHeaderButton',
   'executeNodeScript',
   'dispatchAction',
+  'createKanbanBoard',
   'setCounter',
   'getCounter',
   'incrementCounter',
@@ -501,6 +502,7 @@ export const createPluginApiScript = (config: PluginIframeConfig): string => {
 
           // Action dispatch
           dispatchAction: (action) => callApi('dispatchAction', [action]),
+          createKanbanBoard: (board, expectedBoards) => callApi('createKanbanBoard', [board, expectedBoards]),
 
           // Simple counters
           setCounter: (id, value) => callApi('setCounter', [id, value]),
@@ -782,6 +784,10 @@ export const handlePluginMessage = async (
           '*',
         );
         return;
+      }
+
+      if (method === 'createKanbanBoard') {
+        throw new Error('Kanban board creation is unavailable for this plugin');
       }
 
       // For other methods, call them on the bridge

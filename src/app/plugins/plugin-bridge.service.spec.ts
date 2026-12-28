@@ -537,6 +537,7 @@ describe('PluginBridgeService - dispatchAction privacy (#7619)', () => {
               ids: ['tag-1'],
               entities: { 'tag-1': { id: 'tag-1' } },
             },
+            globalConfig: { appFeatures: { isBoardsEnabled: true } },
             boards: {
               boardCfgs: [
                 {
@@ -579,6 +580,112 @@ describe('PluginBridgeService - dispatchAction privacy (#7619)', () => {
   });
 
   afterEach(() => Log.clearLogHistory());
+
+  it('restricts board creation to the bound MCP plugin and rejects repeated snapshots', async () => {
+    expect(service.createBoundMethods('other-plugin').createKanbanBoard).toBeUndefined();
+    expect(
+      (service as unknown as Record<string, unknown>)['createKanbanBoard'],
+    ).toBeUndefined();
+    const create = service.createBoundMethods('sp-mcp-bridge').createKanbanBoard!;
+    const expected = [
+      {
+        id: 'board-1',
+        title: 'Board',
+        cols: 1,
+        panels: [
+          {
+            id: 'panel-1',
+            title: 'Panel',
+            taskIds: [],
+            includedTagIds: [],
+            excludedTagIds: [],
+            projectIds: undefined,
+          },
+        ],
+      },
+    ];
+    const board = {
+      id: 'new-board',
+      title: 'New',
+      cols: 2,
+      panels: [
+        {
+          id: 'new-panel',
+          title: 'Column',
+          taskIds: [],
+          includedTagIds: [],
+          excludedTagIds: [],
+          projectIds: [''],
+          taskDoneState: 1,
+          scheduledState: 1,
+          backlogState: 1,
+          isParentTasksOnly: false,
+        },
+      ],
+    };
+    const first = create(board, expected as never);
+    const second = create(board, expected as never);
+    await first;
+    await expectAsync(second).toBeRejected();
+    expect(store.dispatch).toHaveBeenCalledTimes(1);
+    board.panels[0].title = 'mutated';
+    const action = (store.dispatch as jasmine.Spy).calls.mostRecent().args[0];
+    expect(action.board.panels[0].title).toBe('Column');
+  });
+
+  it('rejects stale snapshots without dispatching', async () => {
+    const create = service.createBoundMethods('sp-mcp-bridge').createKanbanBoard!;
+    await expectAsync(create({} as never, [])).toBeRejected();
+    expect(store.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('allows retry after dispatch throws without changing state', async () => {
+    store.setState({
+      tasks: { ids: [], entities: {} },
+      projects: { ids: [], entities: {} },
+      tag: { ids: [], entities: {} },
+      boards: { boardCfgs: [] },
+      globalConfig: { appFeatures: { isBoardsEnabled: true } },
+    });
+    const create = service.createBoundMethods('sp-mcp-bridge').createKanbanBoard!;
+    const board = {
+      id: 'b',
+      title: 'Board',
+      cols: 2,
+      panels: [
+        {
+          id: 'p',
+          title: 'Panel',
+          taskIds: [],
+          includedTagIds: [],
+          excludedTagIds: [],
+          projectIds: [''],
+          taskDoneState: 1,
+          scheduledState: 1,
+          backlogState: 1,
+          isParentTasksOnly: false,
+        },
+      ],
+    };
+    (store.dispatch as jasmine.Spy).and.throwError('dispatch failed');
+    await expectAsync(create(board, [])).toBeRejectedWithError('dispatch failed');
+    (store.dispatch as jasmine.Spy).and.stub();
+    await expectAsync(create(board, [])).toBeResolved();
+    expect(store.dispatch).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses creation while Views is disabled', async () => {
+    store.setState({
+      tasks: { ids: [], entities: {} },
+      projects: { ids: [], entities: {} },
+      tag: { ids: [], entities: {} },
+      boards: { boardCfgs: [] },
+      globalConfig: { appFeatures: { isBoardsEnabled: false } },
+    });
+    const create = service.createBoundMethods('sp-mcp-bridge').createKanbanBoard!;
+    await expectAsync(create({} as never, [])).toBeRejected();
+    expect(store.dispatch).not.toHaveBeenCalled();
+  });
 
   // Exercises the REAL bridge (not a mock) — the wrapper PluginAPI fix is
   // bypassed if the bridge itself logs the action payload. See rule #9.

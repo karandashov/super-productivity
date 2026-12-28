@@ -10,6 +10,7 @@ import {
   OAuthTokenResult,
   PluginAPI as PluginAPIInterface,
   PluginAppState,
+  PluginBoardCfg,
   PluginBaseCfg,
   PluginCreateTaskData,
   PluginTaskRepeatCfgSchedule,
@@ -67,6 +68,10 @@ export class PluginAPI implements PluginAPIInterface {
   executeNodeScript?: (
     request: PluginNodeScriptRequest,
   ) => Promise<PluginNodeScriptResult>;
+  createKanbanBoard?: (
+    board: PluginBoardCfg,
+    expectedBoards: readonly PluginBoardCfg[],
+  ) => Promise<void>;
 
   constructor(
     public cfg: PluginBaseCfg,
@@ -91,6 +96,7 @@ export class PluginAPI implements PluginAPIInterface {
       this.#pluginId,
       this.#manifest,
     );
+    this.createKanbanBoard = this.#boundMethods.createKanbanBoard;
 
     // Set executeNodeScript if available
     if (this.#boundMethods.executeNodeScript) {
