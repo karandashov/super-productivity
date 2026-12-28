@@ -896,6 +896,7 @@ export class SyncWrapperService {
         this._consecutiveSuperSyncAuthFailures = 0;
       }
 
+      const status = error instanceof HttpNotOkAPIError ? error.response.status : null;
       if (
         showSetupHint(error, isUserTriggered, this._snackService, this._providerManager)
       ) {
@@ -1053,14 +1054,13 @@ export class SyncWrapperService {
           actionStr: T.F.SYNC.S.BTN_FORCE_OVERWRITE,
         });
         return 'HANDLED_ERROR';
-      } else if (error instanceof HttpNotOkAPIError && error.response.status === 423) {
-        // HTTP 423 Locked: WebDAV server holds a file lock.
-        // Do NOT offer force overwrite — the PUT will also receive 423.
-        // The lock typically resolves on the next sync attempt.
+      } else if (status === 423 || status === 507) {
+        const { ERROR_REMOTE_FILE_LOCKED, ERROR_REMOTE_STORAGE_FULL } = T.F.SYNC.S;
         this._providerManager.setSyncStatus('ERROR');
         this._snackService.open({
-          msg: T.F.SYNC.S.ERROR_REMOTE_FILE_LOCKED,
+          msg: status === 507 ? ERROR_REMOTE_STORAGE_FULL : ERROR_REMOTE_FILE_LOCKED,
           type: 'ERROR',
+          ...(status === 507 ? { config: { duration: 12000 } } : {}),
         });
         return 'HANDLED_ERROR';
       } else if (

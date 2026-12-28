@@ -39,7 +39,6 @@ import {
   PluginManifest,
   PluginNote,
   PluginRequestOptions,
-  PluginSimpleCounterFull,
   SnackCfg,
 } from '@super-productivity/plugin-api';
 import { snackCfgToSnackParams } from './plugin-api-mapper';
@@ -58,6 +57,7 @@ import { WorkContextService } from '../features/work-context/work-context.servic
 import { ProjectService } from '../features/project/project.service';
 import { INBOX_PROJECT } from '../features/project/project.const';
 import { TagService } from '../features/tag/tag.service';
+import { deleteTag } from '../features/tag/store/tag.actions';
 import { distinctUntilChanged, first, map, take } from 'rxjs/operators';
 import { firstValueFrom } from 'rxjs';
 import { selectProjectFeatureState } from '../features/project/store/project.selectors';
@@ -97,30 +97,32 @@ import {
   PluginContextBoundMethods,
 } from './plugin-bridge-context.service';
 import { PluginBridgeRepeatCfgService } from './plugin-bridge-repeat-cfg.service';
+import { PluginBridgeTaskDeletionService } from './plugin-bridge-task-deletion.service';
 import { toPluginTaskRepeatCfgs } from './util/to-plugin-task-repeat-cfgs.util';
 import { PluginTaskContextMenuRegistryService } from './plugin-task-context-menu-registry.service';
 import { formatDateForPlugin } from './plugin-i18n-date.util';
 
-// Relational fields corrupt parent<->child links when applied as plain values (mirrors
-// `REJECTED_TASK_FIELDS` in the local REST API); `wontDoOn` isn't in the plugin API yet.
-const REJECTED_UPDATE_FIELDS = ['parentId', 'subTaskIds', 'wontDoOn'] as const;
+import {
+  REJECTED_UPDATE_FIELDS,
+  toPluginTaskCopy,
+  cloneProjectMenuTree,
+  cloneTagMenuTree,
+  clonePluginStateValue,
+  normalizeDeleteTagAction,
+  normalizePluginDispatchAction,
+  normalizePluginDispatchActionEnvelope,
+  clonePluginSimpleCounters,
+  clonePluginProjects,
+  clonePluginGlobalConfig,
+  chunkPluginOperations,
+} from './util/plugin-bridge-state.util';
 
-const toPluginTaskCopy = (
-  task: (TaskCopy & { subTasks?: unknown }) | null | undefined,
-): TaskCopy | null => {
-  if (!task) {
-    return null;
-  }
-
-  const taskCopy = { ...task };
-  delete taskCopy.subTasks;
-  return taskCopy;
-};
-
-// New imports for simple counters
 import { selectAllSimpleCounters } from '../features/simple-counter/store/simple-counter.reducer';
 import { SimpleCounterService } from '../features/simple-counter/simple-counter.service';
 import { selectTaskRepeatCfgFeatureState } from '../features/task-repeat-cfg/store/task-repeat-cfg.selectors';
+import { selectMenuTreeState } from '../features/menu-tree/store/menu-tree.selectors';
+import { selectBoardsState } from '../features/boards/store/boards.selectors';
+import { createPluginBoardsState } from './util/plugin-bridge-board-state.util';
 import {
   SimpleCounter,
   SimpleCounterType,
@@ -178,6 +180,7 @@ export class PluginBridgeService implements OnDestroy {
   private _taskContextMenuRegistry = inject(PluginTaskContextMenuRegistryService);
   private _contextBridge = inject(PluginBridgeContextService);
   private _repeatCfgBridge = inject(PluginBridgeRepeatCfgService);
+  private readonly _taskDeletionBridge = inject(PluginBridgeTaskDeletionService);
   readonly #nodeExecutionGrantTokens = new Map<string, string>();
   readonly #nodeExecutionApi = this._consumeNodeExecutionApi();
 
@@ -212,6 +215,12 @@ export class PluginBridgeService implements OnDestroy {
     ),
     { initialValue: null },
   );
+  private readonly _projectStateSig = toSignal(
+    this._store.select(selectProjectFeatureState),
+  );
+  private readonly _tagStateSig = toSignal(this._store.select(selectTagFeatureState));
+  private readonly _taskStateSig = toSignal(this._store.select(selectTaskFeatureState));
+  private readonly _boardsStateSig = toSignal(this._store.select(selectBoardsState));
 
   public readonly workContextHeaderButtons = computed(() => {
     const ctx = this._activeWorkContextSig();
@@ -787,13 +796,8 @@ export class PluginBridgeService implements OnDestroy {
 
   /**
    * Returns a read-only snapshot of the application state for plugins.
-   *
-   * Credential surfaces are stripped before returning:
-   * - `globalConfig.sync` (WebDAV/Nextcloud passwords, SuperSync access
-   *   tokens, encryption keys)
-   * - `globalConfig.misc.unsplashApiKey`
-   * - per-project `issueIntegrationCfgs` (Jira/CalDAV passwords,
-   *   GitLab/Redmine tokens, OpenProject/Trello/Linear keys)
+   * Strips credentials in globalConfig.sync, misc.unsplashApiKey, and
+   * per-project issueIntegrationCfgs before returning.
    */
   async getAppState(): Promise<PluginAppState> {
     const [
@@ -804,6 +808,8 @@ export class PluginBridgeService implements OnDestroy {
       taskRepeatCfgState,
       allSimpleCounters,
       globalConfig,
+      menuTreeState,
+      boardsState,
     ] = await Promise.all([
       firstValueFrom(this._store.select(selectTaskFeatureState)),
       firstValueFrom(this._store.select(selectProjectFeatureState)),
@@ -812,52 +818,39 @@ export class PluginBridgeService implements OnDestroy {
       firstValueFrom(this._store.select(selectTaskRepeatCfgFeatureState)),
       firstValueFrom(this._store.select(selectAllSimpleCounters)),
       firstValueFrom(this._store.select(selectConfigFeatureState)),
+      firstValueFrom(this._store.select(selectMenuTreeState)),
+      firstValueFrom(this._store.select(selectBoardsState)),
     ]);
 
-    const simpleCounters: Record<string, PluginSimpleCounterFull> = {};
-    (allSimpleCounters ?? []).forEach((counter) => {
-      simpleCounters[counter.id] = {
-        id: counter.id,
-        title: counter.title,
-        type: String(counter.type),
-        isEnabled: counter.isEnabled,
-        isOn: (counter as { isOn?: boolean }).isOn,
-        countOnDay: counter.countOnDay ?? {},
-      };
-    });
-
-    const projects: Record<string, ProjectCopy> = {};
-    const rawProjects = (projectState?.entities ?? {}) as Record<
-      string,
-      ProjectCopy | undefined
-    >;
-    for (const id of Object.keys(rawProjects)) {
-      const p = rawProjects[id];
-      if (!p) continue;
-      const safe = { ...p };
-      delete (safe as { issueIntegrationCfgs?: unknown }).issueIntegrationCfgs;
-      projects[id] = safe as ProjectCopy;
-    }
-
-    const safeGlobalConfig: Record<string, unknown> = { ...(globalConfig ?? {}) };
-    delete safeGlobalConfig['sync'];
-    if (safeGlobalConfig['misc']) {
-      const safeMisc = { ...(safeGlobalConfig['misc'] as Record<string, unknown>) };
-      delete safeMisc['unsplashApiKey'];
-      safeGlobalConfig['misc'] = safeMisc;
-    }
+    const simpleCounters = clonePluginSimpleCounters(allSimpleCounters);
+    const projects = clonePluginProjects(projectState?.entities);
+    const safeGlobalConfig = clonePluginGlobalConfig(globalConfig);
 
     return {
-      tasks: (taskState?.entities ?? {}) as Record<string, Task>,
+      tasks: clonePluginStateValue((taskState?.entities ?? {}) as Record<string, Task>),
       projects,
-      tags: (tagState?.entities ?? {}) as Record<string, TagCopy>,
-      notes: (noteState?.entities ?? {}) as Record<string, PluginNote>,
-      taskRepeatCfgs: toPluginTaskRepeatCfgs(
-        taskRepeatCfgState?.entities,
-        this._dateService.todayStr(),
+      tags: clonePluginStateValue((tagState?.entities ?? {}) as Record<string, TagCopy>),
+      notes: clonePluginStateValue(
+        (noteState?.entities ?? {}) as Record<string, PluginNote>,
+      ),
+      taskRepeatCfgs: clonePluginStateValue(
+        toPluginTaskRepeatCfgs(
+          taskRepeatCfgState?.entities,
+          this._dateService.todayStr(),
+        ),
       ),
       simpleCounters,
       globalConfig: safeGlobalConfig,
+      menuTree: {
+        projectTree: cloneProjectMenuTree(menuTreeState?.projectTree),
+        tagTree: cloneTagMenuTree(menuTreeState?.tagTree),
+      },
+      boards: createPluginBoardsState(
+        this._injector,
+        boardsState?.boardCfgs,
+        tagState,
+        this._translateService.getCurrentLang() || undefined,
+      ),
     };
   }
 
@@ -963,6 +956,9 @@ export class PluginBridgeService implements OnDestroy {
       // must not inherit a due date from whichever view the user happened to be
       // on. Matches TaskService.addSubTaskTo().
       dueDay: taskData.dueDay ?? undefined,
+      deadlineDay: taskData.deadlineDay ?? undefined,
+      deadlineWithTime: taskData.deadlineWithTime ?? undefined,
+      deadlineRemindAt: taskData.deadlineRemindAt ?? undefined,
     };
 
     let createdTask: Task;
@@ -1017,36 +1013,14 @@ export class PluginBridgeService implements OnDestroy {
     }
   }
 
-  /**
-   * Delete a task
-   */
   async deleteTask(taskId: string): Promise<void> {
-    pluginAssert.string(taskId);
+    return this._taskDeletionBridge.deleteTask(taskId);
+  }
 
-    try {
-      // Get the task with its subtasks
-      const taskWithSubTasks = await this._store
-        .select(selectTaskByIdWithSubTaskData, { id: taskId })
-        .pipe(first())
-        .toPromise();
-
-      if (!taskWithSubTasks) {
-        throw new Error(
-          this._translateService.instant(T.PLUGINS.TASK_NOT_FOUND, { taskId }),
-        );
-      }
-
-      // Use the TaskService remove method which handles deletion properly
-      this._taskService.remove(taskWithSubTasks);
-
-      PluginLog.log('PluginBridge: Task deleted successfully', {
-        taskId,
-        hadSubTasks: taskWithSubTasks.subTasks.length > 0,
-      });
-    } catch (error) {
-      PluginLog.err('PluginBridge: Failed to delete task:', error);
-      throw error;
-    }
+  async deleteTaskIfUnchanged(taskId: string, expectedStateHash: string): Promise<void> {
+    return this._taskDeletionBridge.deleteTaskIfUnchanged(taskId, expectedStateHash, () =>
+      this.getAppState(),
+    );
   }
 
   /**
@@ -1317,7 +1291,7 @@ export class PluginBridgeService implements OnDestroy {
     });
 
     // Chunk large operations to prevent oversized payloads
-    const chunks = this._chunkOperations(request.operations);
+    const chunks = chunkPluginOperations(request.operations);
     const createdTaskTimestamp = Date.now();
 
     if (chunks.length > 1) {
@@ -1346,21 +1320,6 @@ export class PluginBridgeService implements OnDestroy {
       success: true,
       createdTaskIds,
     };
-  }
-
-  /**
-   * Chunks operations array into smaller batches to prevent oversized payloads
-   */
-  private _chunkOperations<T>(operations: T[]): T[][] {
-    if (operations.length <= MAX_BATCH_OPERATIONS_SIZE) {
-      return [operations];
-    }
-
-    const chunks: T[][] = [];
-    for (let i = 0; i < operations.length; i += MAX_BATCH_OPERATIONS_SIZE) {
-      chunks.push(operations.slice(i, i + MAX_BATCH_OPERATIONS_SIZE));
-    }
-    return chunks;
   }
 
   /**
@@ -1844,28 +1803,62 @@ export class PluginBridgeService implements OnDestroy {
   /**
    * Internal method to dispatch action
    */
-  private _dispatchAction(
-    pluginId: string,
-    action: { type: string; [key: string]: unknown },
-  ): void {
+  private _dispatchAction(pluginId: string, value: unknown): void {
+    const { action, actionType } = normalizePluginDispatchActionEnvelope(value);
+
     // Check if the action is in the allowed list
     if (!isAllowedPluginAction(action, pluginId)) {
       PluginLog.err(
-        `PluginBridge: Action type '${action.type}' is not allowed for plugins`,
+        `PluginBridge: Action type '${actionType}' is not allowed for plugins`,
       );
       throw new Error(
         this._translateService.instant(T.PLUGINS.ACTION_TYPE_NOT_ALLOWED, {
-          type: action.type,
+          type: actionType,
         }),
       );
     }
 
-    // Dispatch the action
-    this._store.dispatch(action);
+    const dispatchContext = {
+      boardIds: new Set(
+        (this._boardsStateSig()?.boardCfgs ?? []).map((board) => board.id),
+      ),
+      panelIds: new Set(
+        (this._boardsStateSig()?.boardCfgs ?? []).flatMap((board) =>
+          (board.panels ?? []).map((panel) => panel.id),
+        ),
+      ),
+      projectIds: new Set(Object.keys(this._projectStateSig()?.entities ?? {})),
+      tagIds: new Set(Object.keys(this._tagStateSig()?.entities ?? {})),
+      taskIds: new Set(Object.keys(this._taskStateSig()?.entities ?? {})),
+    };
+
+    if (actionType === deleteTag.type) {
+      const deleteAction = normalizeDeleteTagAction(action, dispatchContext.tagIds);
+      this._tagService.deleteTag(deleteAction.id);
+      PluginLog.log(
+        `PluginBridge: Dispatched action '${deleteAction.type}' for plugin ${pluginId}`,
+      );
+      return;
+    }
+
+    const actionToDispatch = normalizePluginDispatchAction(
+      action,
+      actionType,
+      dispatchContext,
+    );
+    if (
+      actionToDispatch.type !== actionType ||
+      !isAllowedPluginAction(actionToDispatch, pluginId)
+    ) {
+      throw new Error(
+        'Invalid plugin action payload: action type changed before dispatch',
+      );
+    }
+    this._store.dispatch(actionToDispatch);
     // Log the action TYPE only — the full action carries user content
     // and the log history is user-exportable. See core/log.ts header / rule #9.
     PluginLog.log(
-      `PluginBridge: Dispatched action '${action.type}' for plugin ${pluginId}`,
+      `PluginBridge: Dispatched action '${actionToDispatch.type}' for plugin ${pluginId}`,
     );
   }
 
@@ -2295,9 +2288,6 @@ export class PluginBridgeService implements OnDestroy {
     return this.updateSimpleCounter(id, { countOnDay: newCountOnDay });
   }
 
-  /**
-   * Clean up all resources when service is destroyed
-   */
   ngOnDestroy(): void {
     PluginLog.log('PluginBridgeService: Cleaning up resources');
     this._cleanupWindowFocusTracking();

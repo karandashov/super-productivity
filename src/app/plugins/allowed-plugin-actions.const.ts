@@ -8,7 +8,6 @@ import {
   showFocusOverlay,
 } from '../features/focus-mode/store/focus-mode.actions';
 import { setActiveWorkContext } from '../features/work-context/store/work-context.actions';
-import { updateGlobalConfigSection } from '../features/config/store/global-config.actions';
 import {
   hideAddTaskBar,
   hideNonTaskSidePanelContent,
@@ -18,6 +17,15 @@ import {
   toggleIssuePanel,
   toggleShowNotes,
 } from '../core-ui/layout/store/layout.actions';
+import {
+  updateProjectTree,
+  updateTagTree,
+} from '../features/menu-tree/store/menu-tree.actions';
+import {
+  updateBoard,
+  updatePanelCfgTaskIds,
+} from '../features/boards/store/boards.actions';
+import { deleteTag } from '../features/tag/store/tag.actions';
 
 /**
  * List of NgRx actions that plugins are allowed to dispatch.
@@ -63,7 +71,15 @@ export const ALLOWED_PLUGIN_ACTIONS = [
   // Tag Management
   // addTag,
   // updateTag,
-  // deleteTag,
+  deleteTag,
+
+  // Menu Tree
+  updateProjectTree,
+  updateTagTree,
+
+  // Boards
+  updateBoard,
+  updatePanelCfgTaskIds,
 
   // Note Management
   // addNote,
@@ -79,8 +95,8 @@ export const ALLOWED_PLUGIN_ACTIONS = [
   // Work Context
   setActiveWorkContext,
 
-  // Configuration (limited to specific sections)
-  updateGlobalConfigSection,
+  // Configuration changes require section-specific host APIs and are not exposed
+  // through raw plugin action dispatch.
 ] as const;
 
 // Create a type for the allowed action types

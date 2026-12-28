@@ -52,6 +52,7 @@ const ALLOWED_IFRAME_API_METHODS = new Set([
   'updateTask',
   'addTask',
   'deleteTask',
+  'deleteTaskIfUnchanged',
   'batchUpdateForProject',
   'reorderTasks',
   'getAllProjects',
@@ -419,6 +420,8 @@ export const createPluginApiScript = (config: PluginIframeConfig): string => {
             callApi('updateTask', options ? [taskId, updates, options] : [taskId, updates]),
           addTask: (taskData) => callApi('addTask', [taskData]),
           deleteTask: (taskId) => callApi('deleteTask', [taskId]),
+          deleteTaskIfUnchanged: (taskId, stateHash) =>
+            callApi('deleteTaskIfUnchanged', [taskId, stateHash]),
           batchUpdateForProject: (request) => callApi('batchUpdateForProject', [request]),
 
           // Project methods

@@ -2,10 +2,13 @@
 // Active tests for setCounter fix (issue #5812)
 import { TestBed } from '@angular/core/testing';
 import { MockStore, provideMockStore } from '@ngrx/store/testing';
-import { selectTaskByIdWithSubTaskData } from '../features/tasks/store/task.selectors';
+import {
+  selectTaskByIdWithSubTaskData,
+  selectTaskFeatureState,
+} from '../features/tasks/store/task.selectors';
 import { of } from 'rxjs';
 import { PluginBridgeService } from './plugin-bridge.service';
-import { PluginShortcutCfg } from '@super-productivity/plugin-api';
+import { PluginAppState, PluginShortcutCfg } from '@super-productivity/plugin-api';
 import { selectAllSimpleCounters } from '../features/simple-counter/store/simple-counter.reducer';
 import {
   updateSimpleCounter,
@@ -19,10 +22,17 @@ import { EMPTY_SIMPLE_COUNTER } from '../features/simple-counter/simple-counter.
 import { SnackService } from '../core/snack/snack.service';
 import { NotifyService } from '../core/notify/notify.service';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
+import { DateAdapter } from '@angular/material/core';
+import { DateService } from '../core/date/date.service';
 import { PluginHooksService } from './plugin-hooks';
 import { TaskService } from '../features/tasks/task.service';
 import { TaskArchiveOrchestratorService } from '../features/tasks/task-archive-orchestrator.service';
-import { DEFAULT_TASK, TaskWithSubTasks } from '../features/tasks/task.model';
+import {
+  DEFAULT_TASK,
+  Task,
+  TaskArchive,
+  TaskWithSubTasks,
+} from '../features/tasks/task.model';
 import { WorkContextService } from '../features/work-context/work-context.service';
 import { ProjectService } from '../features/project/project.service';
 import { TagService } from '../features/tag/tag.service';
@@ -42,8 +52,7 @@ import { PluginService } from './plugin.service';
 import { getDbDateStr } from '../util/get-db-date-str';
 import { DataInitService } from '../core/data-init/data-init.service';
 import { Log } from '../core/log';
-import { updateGlobalConfigSection } from '../features/config/store/global-config.actions';
-import { showPluginPanel } from '../core-ui/layout/store/layout.actions';
+import { showAddTaskBar, showPluginPanel } from '../core-ui/layout/store/layout.actions';
 import { PluginDialogComponent } from './ui/plugin-dialog/plugin-dialog.component';
 import { T } from '../t.const';
 import { INBOX_PROJECT } from '../features/project/project.const';
@@ -53,6 +62,19 @@ import { PluginManifest } from '@super-productivity/plugin-api';
 import { TaskMoveToProjectService } from '../features/tasks/task-move-to-project.service';
 import { TaskRepeatCfgService } from '../features/task-repeat-cfg/task-repeat-cfg.service';
 import { TaskRepeatCfg } from '../features/task-repeat-cfg/task-repeat-cfg.model';
+import {
+  updateProjectTree,
+  updateTagTree,
+} from '../features/menu-tree/store/menu-tree.actions';
+import { MenuTreeKind } from '../features/menu-tree/store/menu-tree.model';
+import { deleteTag } from '../features/tag/store/tag.actions';
+import {
+  updateBoard,
+  updatePanelCfgTaskIds,
+} from '../features/boards/store/boards.actions';
+import { ViewCriteriaContextService } from '../features/boards/view-criteria-context.service';
+import { MenuTreeService } from '../features/menu-tree/menu-tree.service';
+import { Tag } from '../features/tag/tag.model';
 
 describe('PluginBridgeService - Counter Methods', () => {
   let service: PluginBridgeService;
@@ -487,17 +509,46 @@ describe('PluginBridgeService - dispatchAction privacy (#7619)', () => {
   let service: PluginBridgeService;
   let store: MockStore;
   let translateService: jasmine.SpyObj<TranslateService>;
+  let tagService: jasmine.SpyObj<TagService>;
 
   beforeEach(() => {
     translateService = jasmine.createSpyObj<TranslateService>('TranslateService', [
       'instant',
     ]);
     translateService.instant.and.returnValue('Action type is not allowed');
-
+    const tagServiceSpy = jasmine.createSpyObj<TagService>('TagService', ['deleteTag']);
     TestBed.configureTestingModule({
       providers: [
         PluginBridgeService,
-        provideMockStore(),
+        provideMockStore({
+          initialState: {
+            tasks: {
+              ids: ['task-1', 'task-2'],
+              entities: {
+                'task-1': { id: 'task-1' },
+                'task-2': { id: 'task-2' },
+              },
+            },
+            projects: {
+              ids: ['project-1'],
+              entities: { 'project-1': { id: 'project-1' } },
+            },
+            tag: {
+              ids: ['tag-1'],
+              entities: { 'tag-1': { id: 'tag-1' } },
+            },
+            boards: {
+              boardCfgs: [
+                {
+                  id: 'board-1',
+                  title: 'Board',
+                  cols: 1,
+                  panels: [{ id: 'panel-1', title: 'Panel', taskIds: [] }],
+                },
+              ],
+            },
+          },
+        }),
         { provide: SnackService, useValue: {} },
         { provide: NotifyService, useValue: {} },
         { provide: MatDialog, useValue: {} },
@@ -505,7 +556,7 @@ describe('PluginBridgeService - dispatchAction privacy (#7619)', () => {
         { provide: TaskService, useValue: {} },
         { provide: WorkContextService, useValue: { activeWorkContext$: of(null) } },
         { provide: ProjectService, useValue: {} },
-        { provide: TagService, useValue: {} },
+        { provide: TagService, useValue: tagServiceSpy },
         { provide: PluginUserPersistenceService, useValue: {} },
         { provide: PluginConfigService, useValue: {} },
         { provide: TaskArchiveService, useValue: {} },
@@ -522,6 +573,7 @@ describe('PluginBridgeService - dispatchAction privacy (#7619)', () => {
 
     service = TestBed.inject(PluginBridgeService);
     store = TestBed.inject(MockStore);
+    tagService = TestBed.inject(TagService) as jasmine.SpyObj<TagService>;
     spyOn(store, 'dispatch');
     Log.clearLogHistory();
   });
@@ -531,14 +583,13 @@ describe('PluginBridgeService - dispatchAction privacy (#7619)', () => {
   // Exercises the REAL bridge (not a mock) — the wrapper PluginAPI fix is
   // bypassed if the bridge itself logs the action payload. See rule #9.
   it('does not write the dispatched action payload to the exportable log', () => {
-    const SECRET = 'sync-secret-token-abcdef-13579';
+    const SECRET = 'plugin-action-secret-abcdef-13579';
     const bound = service.createBoundMethods('test-plugin');
 
     bound.dispatchAction({
-      type: updateGlobalConfigSection.type,
-      sectionKey: 'sync',
-      sectionCfg: { privateCfg: { encryptKey: SECRET } },
-    } as unknown as { type: string; [key: string]: unknown });
+      type: showAddTaskBar.type,
+      secret: SECRET,
+    });
 
     expect(Log.exportLogHistory()).not.toContain(SECRET);
   });
@@ -546,12 +597,9 @@ describe('PluginBridgeService - dispatchAction privacy (#7619)', () => {
   it('still records the action type for diagnostics', () => {
     const bound = service.createBoundMethods('test-plugin');
 
-    bound.dispatchAction({ type: updateGlobalConfigSection.type } as {
-      type: string;
-      [key: string]: unknown;
-    });
+    bound.dispatchAction({ type: showAddTaskBar.type });
 
-    expect(Log.exportLogHistory()).toContain(updateGlobalConfigSection.type);
+    expect(Log.exportLogHistory()).toContain(showAddTaskBar.type);
   });
 
   it('uses the English placeholder contract for rejected action types', () => {
@@ -567,6 +615,679 @@ describe('PluginBridgeService - dispatchAction privacy (#7619)', () => {
     );
   });
 
+  it('rejects raw plugin global config actions', () => {
+    const bound = service.createBoundMethods('test-plugin');
+
+    expect(() =>
+      bound.dispatchAction({
+        type: '[Global Config] Update Global Config Section',
+        sectionKey: 'misc',
+        sectionCfg: { isDisableAnimations: true },
+      }),
+    ).toThrowError('Action type is not allowed');
+    expect(store.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('rejects an accessor-backed action type before allowlist evaluation', () => {
+    const bound = service.createBoundMethods('test-plugin');
+    const action = Object.defineProperty({}, 'type', {
+      enumerable: true,
+      get: () => showAddTaskBar.type,
+    }) as { type: string };
+
+    expect(() => bound.dispatchAction(action)).toThrowError(
+      'Invalid plugin action payload: type must be an own string data property',
+    );
+    expect(store.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('rejects proxy actions before dispatch', () => {
+    const bound = service.createBoundMethods('test-plugin');
+    const action = new Proxy(
+      { type: showAddTaskBar.type },
+      {
+        get: (target, property, receiver) =>
+          property === 'type'
+            ? '[Global Config] Update Global Config Section'
+            : Reflect.get(target, property, receiver),
+      },
+    );
+
+    expect(() => bound.dispatchAction(action)).toThrowError(
+      'Invalid plugin action payload: action must be cloneable',
+    );
+    expect(store.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('strips plugin-supplied meta from non-persistent allowed actions', () => {
+    const bound = service.createBoundMethods('test-plugin');
+
+    bound.dispatchAction({
+      type: showAddTaskBar.type,
+      meta: {
+        isPersistent: true,
+        entityType: 'GLOBAL_CONFIG',
+        entityId: 'misc',
+        opType: 'Update',
+      },
+    });
+
+    const dispatchSpy = store.dispatch as jasmine.Spy;
+    expect(dispatchSpy).toHaveBeenCalledTimes(1);
+    const dispatchedAction = dispatchSpy.calls.mostRecent().args[0] as {
+      type: string;
+      meta?: unknown;
+    };
+
+    expect(dispatchedAction.type).toBe(showAddTaskBar.type);
+    expect(dispatchedAction.meta).toBeUndefined();
+  });
+
+  it('routes deleteTag through TagService after validating the tag id', () => {
+    const bound = service.createBoundMethods('test-plugin');
+
+    bound.dispatchAction({
+      type: deleteTag.type,
+      id: 'tag-1',
+      meta: { isPersistent: false },
+      extra: 'dropped',
+    });
+
+    expect(tagService.deleteTag).toHaveBeenCalledOnceWith('tag-1');
+    expect(store.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('rejects deleteTag for an unknown tag before dispatch', () => {
+    const bound = service.createBoundMethods('test-plugin');
+
+    expect(() =>
+      bound.dispatchAction({ type: deleteTag.type, id: 'missing-tag' }),
+    ).toThrowError('Invalid delete tag action payload: unknown tag id');
+    expect(tagService.deleteTag).not.toHaveBeenCalled();
+    expect(store.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('normalizes board task order through the host action creator', () => {
+    const bound = service.createBoundMethods('test-plugin');
+
+    bound.dispatchAction({
+      type: updatePanelCfgTaskIds.type,
+      panelId: 'panel-1',
+      taskIds: ['task-2', 'task-1'],
+      meta: { isPersistent: false },
+      extra: 'dropped',
+    });
+
+    const dispatchSpy = store.dispatch as jasmine.Spy;
+    const dispatchedAction = dispatchSpy.calls.mostRecent().args[0] as ReturnType<
+      typeof updatePanelCfgTaskIds
+    > & { extra?: unknown };
+    expect(dispatchedAction.panelId).toBe('panel-1');
+    expect(dispatchedAction.taskIds).toEqual(['task-2', 'task-1']);
+    expect(dispatchedAction.meta.isPersistent).toBe(true);
+    expect(dispatchedAction.meta.entityType).toBe('BOARD');
+    expect(dispatchedAction.meta.entityId).toBe('panel-1');
+    expect(dispatchedAction.extra).toBeUndefined();
+  });
+
+  [2, 101, 1000].forEach((boardCols) => {
+    it(`accepts a board layout column count of ${boardCols}`, () => {
+      const bound = service.createBoundMethods('test-plugin');
+      bound.dispatchAction({
+        type: updateBoard.type,
+        id: 'board-1',
+        updates: { panels: [], cols: 1, boardCols },
+      });
+      expect(store.dispatch).toHaveBeenCalledOnceWith(
+        updateBoard({ id: 'board-1', updates: { panels: [], cols: 1, boardCols } }),
+      );
+    });
+  });
+
+  [101, 1000].forEach((cols) => {
+    it(`accepts a native board layout with ${cols} columns`, () => {
+      service.createBoundMethods('test-plugin').dispatchAction({
+        type: updateBoard.type,
+        id: 'board-1',
+        updates: { panels: [], cols, boardCols: cols },
+      });
+      expect(store.dispatch).toHaveBeenCalledOnceWith(
+        updateBoard({ id: 'board-1', updates: { panels: [], cols, boardCols: cols } }),
+      );
+    });
+  });
+
+  [
+    null,
+    undefined,
+    0,
+    -1,
+    2.5,
+    '2',
+    Number.POSITIVE_INFINITY,
+    Number.MAX_SAFE_INTEGER + 1,
+    1001,
+  ].forEach((cols) => {
+    it(`rejects an invalid native layout column count: ${String(cols)}`, () => {
+      expect(() =>
+        service.createBoundMethods('test-plugin').dispatchAction({
+          type: updateBoard.type,
+          id: 'board-1',
+          updates: { panels: [], cols },
+        }),
+      ).toThrowError('Invalid board update payload: invalid cols');
+      expect(store.dispatch).not.toHaveBeenCalled();
+    });
+  });
+
+  [
+    null,
+    undefined,
+    0,
+    1,
+    2.5,
+    '2',
+    Number.POSITIVE_INFINITY,
+    Number.MAX_SAFE_INTEGER + 1,
+    1001,
+  ].forEach((boardCols) => {
+    it(`rejects an invalid board layout column count: ${String(boardCols)}`, () => {
+      const bound = service.createBoundMethods('test-plugin');
+      expect(() =>
+        bound.dispatchAction({
+          type: updateBoard.type,
+          id: 'board-1',
+          updates: { panels: [], cols: 1, boardCols },
+        }),
+      ).toThrowError('Invalid board update payload: invalid boardCols');
+      expect(store.dispatch).not.toHaveBeenCalled();
+    });
+  });
+
+  [
+    {
+      name: 'unknown panel',
+      action: {
+        type: updatePanelCfgTaskIds.type,
+        panelId: 'missing-panel',
+        taskIds: [],
+      },
+      error: 'Invalid board action payload: unknown panel id',
+    },
+    {
+      name: 'non-array task ids',
+      action: {
+        type: updatePanelCfgTaskIds.type,
+        panelId: 'panel-1',
+        taskIds: 'task-1',
+      },
+      error: 'Invalid board action payload: taskIds must be an array',
+    },
+    {
+      name: 'unknown task',
+      action: {
+        type: updatePanelCfgTaskIds.type,
+        panelId: 'panel-1',
+        taskIds: ['missing-task'],
+      },
+      error: 'Invalid board action payload: unknown task id',
+    },
+    {
+      name: 'duplicate task',
+      action: {
+        type: updatePanelCfgTaskIds.type,
+        panelId: 'panel-1',
+        taskIds: ['task-1', 'task-1'],
+      },
+      error: 'Invalid board action payload: duplicate task id',
+    },
+    {
+      name: 'sparse task ids',
+      action: {
+        type: updatePanelCfgTaskIds.type,
+        panelId: 'panel-1',
+        taskIds: new Array(1),
+      },
+      error: 'Invalid board action payload: taskIds contains sparse slots',
+    },
+    {
+      name: 'oversized task ids',
+      action: {
+        type: updatePanelCfgTaskIds.type,
+        panelId: 'panel-1',
+        taskIds: Array.from({ length: 10_001 }, () => 'task-1'),
+      },
+      error: 'Invalid board action payload: taskIds is too large',
+    },
+  ].forEach(({ name, action, error }) => {
+    it(`rejects malformed board task order before dispatch: ${name}`, () => {
+      const bound = service.createBoundMethods('test-plugin');
+
+      expect(() => bound.dispatchAction(action)).toThrowError(error);
+      expect(store.dispatch).not.toHaveBeenCalled();
+    });
+  });
+
+  it('normalizes plugin menu tree actions through host action creators', () => {
+    const bound = service.createBoundMethods('test-plugin');
+
+    bound.dispatchAction({
+      type: updateProjectTree.type,
+      tree: [
+        {
+          id: 'folder-1',
+          k: MenuTreeKind.FOLDER,
+          name: 'Folder',
+          children: [
+            {
+              id: 'nested-folder',
+              k: MenuTreeKind.FOLDER,
+              name: 'Nested',
+              isExpanded: true,
+              children: [
+                {
+                  id: 'project-1',
+                  k: MenuTreeKind.PROJECT,
+                  extra: 'dropped',
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      meta: { isPersistent: false },
+    });
+
+    const dispatchSpy = store.dispatch as jasmine.Spy;
+    expect(dispatchSpy).toHaveBeenCalledTimes(1);
+    const dispatchedAction = dispatchSpy.calls.mostRecent().args[0] as ReturnType<
+      typeof updateProjectTree
+    >;
+
+    expect(dispatchedAction.type).toBe(updateProjectTree.type);
+    expect(dispatchedAction.meta?.isPersistent).toBe(true);
+    expect(dispatchedAction.meta?.entityType).toBe('MENU_TREE');
+    expect(dispatchedAction.meta?.entityId).toBe('projectTree');
+    expect(dispatchedAction.tree).toEqual([
+      {
+        id: 'folder-1',
+        k: MenuTreeKind.FOLDER,
+        name: 'Folder',
+        children: [
+          {
+            id: 'nested-folder',
+            k: MenuTreeKind.FOLDER,
+            name: 'Nested',
+            isExpanded: true,
+            children: [
+              {
+                id: 'project-1',
+                k: MenuTreeKind.PROJECT,
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('normalizes plugin tag tree actions through host action creators', () => {
+    const bound = service.createBoundMethods('test-plugin');
+
+    bound.dispatchAction({
+      type: updateTagTree.type,
+      tree: [
+        {
+          id: 'tag-folder',
+          k: MenuTreeKind.FOLDER,
+          name: 'Tags',
+          children: [
+            {
+              id: 'nested-tag-folder',
+              k: MenuTreeKind.FOLDER,
+              name: 'Nested Tags',
+              isExpanded: false,
+              children: [
+                {
+                  id: 'tag-1',
+                  k: MenuTreeKind.TAG,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    const dispatchSpy = store.dispatch as jasmine.Spy;
+    expect(dispatchSpy).toHaveBeenCalledTimes(1);
+    const dispatchedAction = dispatchSpy.calls.mostRecent().args[0] as ReturnType<
+      typeof updateTagTree
+    >;
+
+    expect(dispatchedAction.type).toBe(updateTagTree.type);
+    expect(dispatchedAction.meta?.isPersistent).toBe(true);
+    expect(dispatchedAction.meta?.entityType).toBe('MENU_TREE');
+    expect(dispatchedAction.meta?.entityId).toBe('tagTree');
+    expect(dispatchedAction.tree).toEqual([
+      {
+        id: 'tag-folder',
+        k: MenuTreeKind.FOLDER,
+        name: 'Tags',
+        children: [
+          {
+            id: 'nested-tag-folder',
+            k: MenuTreeKind.FOLDER,
+            name: 'Nested Tags',
+            isExpanded: false,
+            children: [
+              {
+                id: 'tag-1',
+                k: MenuTreeKind.TAG,
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  const buildTooDeepFolder = (depth: number): unknown => {
+    let node: unknown = {
+      id: `folder-${depth}`,
+      k: MenuTreeKind.FOLDER,
+      name: `Folder ${depth}`,
+      children: [{ id: 'project-1', k: MenuTreeKind.PROJECT }],
+    };
+    for (let i = depth - 1; i >= 0; i--) {
+      node = {
+        id: `folder-${i}`,
+        k: MenuTreeKind.FOLDER,
+        name: `Folder ${i}`,
+        children: [node],
+      };
+    }
+    return node;
+  };
+
+  const sparseProjectTree: unknown[] = [];
+  sparseProjectTree[1] = { id: 'project-1', k: MenuTreeKind.PROJECT };
+
+  const sparseProjectFolderChildren: unknown[] = [];
+  sparseProjectFolderChildren[1] = { id: 'project-1', k: MenuTreeKind.PROJECT };
+
+  const malformedMenuTreeCases: {
+    name: string;
+    action: { type: string; [key: string]: unknown };
+    error: string;
+  }[] = [
+    {
+      name: 'non-array tree',
+      action: { type: updateProjectTree.type, tree: {} },
+      error: 'Invalid menu tree action payload: tree must be an array',
+    },
+    {
+      name: 'non-object node',
+      action: { type: updateProjectTree.type, tree: [null] },
+      error: 'Invalid menu tree action payload: node must be an object',
+    },
+    {
+      name: 'empty id',
+      action: {
+        type: updateProjectTree.type,
+        tree: [{ id: '', k: MenuTreeKind.PROJECT }],
+      },
+      error: 'Invalid menu tree action payload: node id must be a string',
+    },
+    {
+      name: 'non-string id',
+      action: {
+        type: updateProjectTree.type,
+        tree: [{ id: 1, k: MenuTreeKind.PROJECT }],
+      },
+      error: 'Invalid menu tree action payload: node id must be a string',
+    },
+    {
+      name: 'unknown project id',
+      action: {
+        type: updateProjectTree.type,
+        tree: [{ id: 'missing-project', k: MenuTreeKind.PROJECT }],
+      },
+      error: 'Invalid menu tree action payload: unknown project id',
+    },
+    {
+      name: 'unknown tag id',
+      action: {
+        type: updateTagTree.type,
+        tree: [{ id: 'missing-tag', k: MenuTreeKind.TAG }],
+      },
+      error: 'Invalid menu tree action payload: unknown tag id',
+    },
+    {
+      name: 'duplicate project ref',
+      action: {
+        type: updateProjectTree.type,
+        tree: [
+          { id: 'project-1', k: MenuTreeKind.PROJECT },
+          { id: 'project-1', k: MenuTreeKind.PROJECT },
+        ],
+      },
+      error: 'Invalid menu tree action payload: duplicate node id',
+    },
+    {
+      name: 'duplicate tag ref',
+      action: {
+        type: updateTagTree.type,
+        tree: [
+          { id: 'tag-1', k: MenuTreeKind.TAG },
+          { id: 'tag-1', k: MenuTreeKind.TAG },
+        ],
+      },
+      error: 'Invalid menu tree action payload: duplicate node id',
+    },
+    {
+      name: 'duplicate folder id',
+      action: {
+        type: updateProjectTree.type,
+        tree: [
+          { id: 'folder-1', k: MenuTreeKind.FOLDER, name: 'One', children: [] },
+          { id: 'folder-1', k: MenuTreeKind.FOLDER, name: 'Two', children: [] },
+        ],
+      },
+      error: 'Invalid menu tree action payload: duplicate node id',
+    },
+    {
+      name: 'folder and leaf id collision',
+      action: {
+        type: updateProjectTree.type,
+        tree: [
+          { id: 'project-1', k: MenuTreeKind.FOLDER, name: 'Folder', children: [] },
+          { id: 'project-1', k: MenuTreeKind.PROJECT },
+        ],
+      },
+      error: 'Invalid menu tree action payload: duplicate node id',
+    },
+    {
+      name: 'tag node in project tree',
+      action: {
+        type: updateProjectTree.type,
+        tree: [{ id: 'tag-1', k: MenuTreeKind.TAG }],
+      },
+      error: 'Invalid menu tree action payload: tag node in project tree',
+    },
+    {
+      name: 'project node in tag tree',
+      action: {
+        type: updateTagTree.type,
+        tree: [{ id: 'project-1', k: MenuTreeKind.PROJECT }],
+      },
+      error: 'Invalid menu tree action payload: project node in tag tree',
+    },
+    {
+      name: 'non-string folder name',
+      action: {
+        type: updateProjectTree.type,
+        tree: [{ id: 'folder-1', k: MenuTreeKind.FOLDER, name: 1, children: [] }],
+      },
+      error: 'Invalid menu tree action payload: folder name must be a string',
+    },
+    {
+      name: 'missing folder children',
+      action: {
+        type: updateProjectTree.type,
+        tree: [{ id: 'folder-1', k: MenuTreeKind.FOLDER, name: 'Folder' }],
+      },
+      error: 'Invalid menu tree action payload: folder children must be an array',
+    },
+    {
+      name: 'non-array folder children',
+      action: {
+        type: updateProjectTree.type,
+        tree: [
+          {
+            id: 'folder-1',
+            k: MenuTreeKind.FOLDER,
+            name: 'Folder',
+            children: {},
+          },
+        ],
+      },
+      error: 'Invalid menu tree action payload: folder children must be an array',
+    },
+    {
+      name: 'non-boolean isExpanded',
+      action: {
+        type: updateProjectTree.type,
+        tree: [
+          {
+            id: 'folder-1',
+            k: MenuTreeKind.FOLDER,
+            name: 'Folder',
+            children: [],
+            isExpanded: 'yes',
+          },
+        ],
+      },
+      error: 'Invalid menu tree action payload: folder isExpanded must be boolean',
+    },
+    {
+      name: 'oversized id',
+      action: {
+        type: updateProjectTree.type,
+        tree: [{ id: 'x'.repeat(513), k: MenuTreeKind.PROJECT }],
+      },
+      error: 'Invalid menu tree action payload: node id is too long',
+    },
+    {
+      name: 'oversized folder name',
+      action: {
+        type: updateProjectTree.type,
+        tree: [
+          {
+            id: 'folder-1',
+            k: MenuTreeKind.FOLDER,
+            name: 'x'.repeat(513),
+            children: [],
+          },
+        ],
+      },
+      error: 'Invalid menu tree action payload: folder name is too long',
+    },
+    {
+      name: 'oversized aggregate strings',
+      action: {
+        type: updateProjectTree.type,
+        tree: Array.from({ length: 1000 }, (_, i) => ({
+          id: `folder-${i}`,
+          k: MenuTreeKind.FOLDER,
+          name: 'x'.repeat(101),
+          children: [],
+        })),
+      },
+      error: 'Invalid menu tree action payload: tree strings are too large',
+    },
+    {
+      name: 'sparse top-level tree',
+      action: {
+        type: updateProjectTree.type,
+        tree: sparseProjectTree,
+      },
+      error: 'Invalid menu tree action payload: tree contains sparse slots',
+    },
+    {
+      name: 'sparse folder children',
+      action: {
+        type: updateProjectTree.type,
+        tree: [
+          {
+            id: 'folder-1',
+            k: MenuTreeKind.FOLDER,
+            name: 'Folder',
+            children: sparseProjectFolderChildren,
+          },
+        ],
+      },
+      error: 'Invalid menu tree action payload: tree contains sparse slots',
+    },
+    {
+      name: 'too deep tree',
+      action: { type: updateProjectTree.type, tree: [buildTooDeepFolder(21)] },
+      error: 'Invalid menu tree action payload: tree is too deep',
+    },
+    {
+      name: 'too large tree',
+      action: {
+        type: updateProjectTree.type,
+        tree: Array.from({ length: 1001 }, (_, i) => ({
+          id: `folder-${i}`,
+          k: MenuTreeKind.FOLDER,
+          name: `Folder ${i}`,
+          children: [],
+        })),
+      },
+      error: 'Invalid menu tree action payload: tree is too large',
+    },
+    {
+      name: 'nested tree exceeding the global node limit',
+      action: {
+        type: updateProjectTree.type,
+        tree: [
+          {
+            id: 'root-folder',
+            k: MenuTreeKind.FOLDER,
+            name: 'Root',
+            children: Array.from({ length: 999 }, (_, i) => ({
+              id: `nested-folder-${i}`,
+              k: MenuTreeKind.FOLDER,
+              name: `Nested ${i}`,
+              children: [],
+            })),
+          },
+          ...Array.from({ length: 999 }, (_, i) => ({
+            id: `sibling-folder-${i}`,
+            k: MenuTreeKind.FOLDER,
+            name: `Sibling ${i}`,
+            children: [],
+          })),
+        ],
+      },
+      error: 'Invalid menu tree action payload: tree is too large',
+    },
+    {
+      name: 'sparse oversized tree',
+      action: { type: updateProjectTree.type, tree: new Array(1001) },
+      error: 'Invalid menu tree action payload: tree is too large',
+    },
+  ];
+
+  malformedMenuTreeCases.forEach(({ name, action, error }) => {
+    it(`rejects malformed plugin menu tree actions before dispatch: ${name}`, () => {
+      const bound = service.createBoundMethods('test-plugin');
+
+      expect(() => bound.dispatchAction(action)).toThrowError(error);
+      expect(store.dispatch).not.toHaveBeenCalled();
+    });
+  });
   it('lets a plugin open its own panel', () => {
     const bound = service.createBoundMethods('test-plugin');
 
@@ -703,16 +1424,23 @@ describe('PluginBridgeService - iframe task selection methods', () => {
 // #9946: deleteTask is the one live entry point that can hand an unknown id to
 // TaskService.remove(). The selector used to answer with a truthy id-less stub,
 // so this guard did nothing and the delete wiped every top-level task.
-describe('PluginBridgeService - deleteTask() with an unknown id', () => {
+describe('PluginBridgeService - task deletion', () => {
   let service: PluginBridgeService;
   let taskService: jasmine.SpyObj<TaskService>;
+  let archiveService: jasmine.SpyObj<TaskArchiveService>;
   let store: MockStore;
 
   beforeEach(() => {
+    // Other suites override these shared selectors; test their real projectors here.
+    selectTaskFeatureState.clearResult();
+    selectTaskByIdWithSubTaskData.clearResult();
     taskService = jasmine.createSpyObj<TaskService>('TaskService', ['remove'], {
       allTasks$: of([]),
       selectedTask$: of(null),
     });
+    archiveService = jasmine.createSpyObj<TaskArchiveService>('TaskArchiveService', [
+      'load',
+    ]);
 
     TestBed.configureTestingModule({
       providers: [
@@ -728,7 +1456,7 @@ describe('PluginBridgeService - deleteTask() with an unknown id', () => {
         { provide: TagService, useValue: {} },
         { provide: PluginUserPersistenceService, useValue: {} },
         { provide: PluginConfigService, useValue: {} },
-        { provide: TaskArchiveService, useValue: {} },
+        { provide: TaskArchiveService, useValue: archiveService },
         { provide: Router, useValue: {} },
         { provide: TranslateService, useValue: { instant: () => 'Task not found' } },
         { provide: SyncWrapperService, useValue: {} },
@@ -744,11 +1472,160 @@ describe('PluginBridgeService - deleteTask() with an unknown id', () => {
     store = TestBed.inject(MockStore);
   });
 
-  it('throws and removes nothing', async () => {
-    store.overrideSelector(selectTaskByIdWithSubTaskData, undefined);
+  it('deleteTask throws for an unknown id and removes nothing', async () => {
+    store.setState({ tasks: { ids: [], entities: {} } });
 
     await expectAsync(service.deleteTask('NO_SUCH_TASK')).toBeRejected();
     expect(taskService.remove).not.toHaveBeenCalled();
+  });
+
+  describe('deleteTaskIfUnchanged', () => {
+    const task: Task = {
+      ...DEFAULT_TASK,
+      id: 'guarded',
+      title: 'Fixture',
+      projectId: 'p',
+      created: 1,
+    };
+    const archive: TaskArchive = {
+      ids: ['z', 'a'],
+      entities: { a: { ...task, id: 'a' }, z: { ...task, id: 'z' } },
+    };
+    const snapshot: PluginAppState = {
+      tasks: { [task.id]: task },
+      projects: {
+        p: {
+          id: 'p',
+          title: 'P',
+          theme: {},
+          isArchived: false,
+          taskIds: [task.id],
+          backlogTaskIds: [],
+          noteIds: [],
+          advancedCfg: {},
+        },
+      },
+      tags: {},
+      notes: {},
+      taskRepeatCfgs: {
+        r: {
+          id: 'r',
+          projectId: 'p',
+          title: 'Repeat',
+          tagIds: [],
+          isPaused: false,
+          repeatCycle: 'DAILY',
+          repeatEvery: 1,
+          skipOverdue: true,
+          repeatFromCompletionDate: true,
+          repeatUntilDay: '2027-01-01',
+        },
+      },
+      simpleCounters: {},
+      globalConfig: { unhashed: true },
+      menuTree: { projectTree: [{ id: 'p', k: 'p' }], tagTree: [] },
+      boards: { boardCfgs: [], contractVersion: 20 },
+    };
+    // Captured at the guarded host call of MCP Bridge 2.3.0-kanban20.2 on this fixture.
+    const nativeHash = '221e0effb93bffb645551077f713c359b4e1632685c477b802912ad809923f2b';
+    const setTasks = (tasks: Task[], currentTaskId: string | null = null): void =>
+      store.setState({
+        tasks: {
+          ids: tasks.map((t) => t.id),
+          entities: Object.fromEntries(tasks.map((t) => [t.id, t])),
+          currentTaskId,
+        },
+      });
+
+    beforeEach(() => {
+      setTasks([task]);
+      archiveService.load.and.resolveTo(archive);
+      spyOn(service, 'getAppState').and.resolveTo(snapshot);
+    });
+
+    it('accepts the plugin snapshot and dispatches once even if removal changes the store', async () => {
+      taskService.remove.and.callFake(() => setTasks([]));
+      await service.deleteTaskIfUnchanged(task.id, nativeHash);
+      expect(taskService.remove).toHaveBeenCalledOnceWith({ ...task, subTasks: [] });
+    });
+
+    it('rejects a stale hash without dispatching', async () => {
+      await expectAsync(
+        service.deleteTaskIfUnchanged(task.id, 'a'.repeat(64)),
+      ).toBeRejectedWithError(/hash mismatch/);
+      expect(taskService.remove).not.toHaveBeenCalled();
+    });
+
+    it('rejects a new store revision while waiting, even with the same projected hash', async () => {
+      let releaseArchive!: (archive: TaskArchive) => void;
+      archiveService.load.and.returnValue(
+        new Promise<TaskArchive>((resolve) => {
+          releaseArchive = resolve;
+        }),
+      );
+      const pending = service.deleteTaskIfUnchanged(task.id, nativeHash);
+      setTasks([task]);
+      releaseArchive(archive);
+      await expectAsync(pending).toBeRejectedWithError(/State changed/);
+      expect(taskService.remove).not.toHaveBeenCalled();
+    });
+
+    for (const { name, tasks, current } of [
+      { name: 'unknown', tasks: [] },
+      { name: 'completed', tasks: [{ ...task, isDone: true }] },
+      { name: 'subtask', tasks: [{ ...task, parentId: 'parent' }] },
+      {
+        name: 'parent',
+        tasks: [
+          { ...task, subTaskIds: ['child'] },
+          { ...task, id: 'child', parentId: task.id },
+        ],
+      },
+      { name: 'current', tasks: [task], current: task.id },
+    ]) {
+      it('refuses a ' + name + ' task even with a matching projected hash', async () => {
+        setTasks(tasks, current);
+        await expectAsync(
+          service.deleteTaskIfUnchanged(task.id, nativeHash),
+        ).toBeRejectedWithError(/inactive, open leaf/);
+        expect(taskService.remove).not.toHaveBeenCalled();
+      });
+    }
+
+    for (const ids of [[task.id], []]) {
+      it('refuses an archived task with ' + ids.length + ' index entries', async () => {
+        archiveService.load.and.resolveTo({ ids, entities: { [task.id]: task } });
+        await expectAsync(
+          service.deleteTaskIfUnchanged(task.id, nativeHash),
+        ).toBeRejectedWithError(/Archived task/);
+        expect(taskService.remove).not.toHaveBeenCalled();
+      });
+    }
+
+    it('refuses an unreadable or inconsistent archive', async () => {
+      archiveService.load.and.rejectWith(new Error('unreadable'));
+      await expectAsync(
+        service.deleteTaskIfUnchanged(task.id, nativeHash),
+      ).toBeRejectedWithError(/unreadable/);
+      archiveService.load.and.resolveTo({ ids: ['missing'], entities: {} });
+      await expectAsync(
+        service.deleteTaskIfUnchanged(task.id, nativeHash),
+      ).toBeRejectedWithError(/Archive index/);
+      expect(taskService.remove).not.toHaveBeenCalled();
+    });
+
+    it('refuses malformed input before reading anything', async () => {
+      for (const [id, hash] of [
+        [task.id + '\n', nativeHash],
+        [task.id, nativeHash.toUpperCase()],
+      ]) {
+        await expectAsync(service.deleteTaskIfUnchanged(id, hash)).toBeRejectedWithError(
+          /Invalid guarded/,
+        );
+      }
+      expect(archiveService.load).not.toHaveBeenCalled();
+      expect(taskService.remove).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -1113,18 +1990,97 @@ describe('PluginBridgeService - getAppState credential redaction', () => {
         { provide: PluginConfigService, useValue: {} },
         { provide: TaskArchiveService, useValue: {} },
         { provide: Router, useValue: {} },
-        { provide: TranslateService, useValue: {} },
+        { provide: TranslateService, useValue: { getCurrentLang: () => 'ru' } },
         { provide: SyncWrapperService, useValue: {} },
         { provide: GlobalThemeService, useValue: {} },
         { provide: PluginIssueProviderRegistryService, useValue: {} },
         { provide: IssueSyncAdapterRegistryService, useValue: {} },
         { provide: PluginHttpService, useValue: {} },
         { provide: DataInitService, useValue: {} },
+        {
+          provide: ViewCriteriaContextService,
+          useValue: {
+            ctx: () => ({ todayStr: '2026-11-17', startOfNextDayDiffMs: 7_200_000 }),
+          },
+        },
+        { provide: DateAdapter, useValue: { getFirstDayOfWeek: () => 1 } },
+        { provide: DateService, useValue: { todayStr: () => '2026-11-17' } },
+        {
+          provide: MenuTreeService,
+          useValue: { buildTagListInTreeOrder: (tags: Tag[]) => [...tags].reverse() },
+        },
       ],
     });
 
     service = TestBed.inject(PluginBridgeService);
     store = TestBed.inject(MockStore);
+  });
+
+  it('exposes the actual board semantics and detached capabilities and tag order', async () => {
+    store.setState({
+      tasks: { entities: {}, ids: [] },
+      projects: { entities: {}, ids: [] },
+      tag: {
+        entities: {
+          first: { id: 'first' },
+          TODAY: { id: 'TODAY' },
+          last: { id: 'last' },
+        },
+        ids: ['first', 'TODAY', 'last'],
+      },
+      note: { entities: {}, ids: [] },
+      taskRepeatCfg: { entities: {}, ids: [] },
+      simpleCounter: { entities: {}, ids: [] },
+      globalConfig: {},
+      menuTree: { projectTree: [], tagTree: [] },
+      boards: {
+        boardCfgs: [
+          {
+            id: 'existing-large-board',
+            title: 'Existing',
+            cols: 1001,
+            boardCols: 1001,
+            panels: [],
+          },
+        ],
+      },
+    });
+    const snapshot = await service.getAppState();
+    expect(snapshot.boards.contractVersion).toBe(20);
+    expect(snapshot.boards.boardCfgs[0].cols).toBe(1001);
+    expect(snapshot.boards.boardCfgs[0].boardCols).toBe(1001);
+    expect(snapshot.boards.capabilities?.updateBoardFields).toEqual([
+      'panels',
+      'cols',
+      'boardCols',
+    ]);
+    expect(snapshot.boards.semanticContext).toEqual({
+      todayStr: '2026-11-17',
+      startOfNextDayDiffMs: 7_200_000,
+      firstDayOfWeek: 1,
+      language: new Intl.Collator('ru', {
+        sensitivity: 'base',
+        numeric: true,
+      }).resolvedOptions().locale,
+      tagOrderIds: ['last', 'first'],
+    });
+    const mutableContext = snapshot.boards.semanticContext as unknown as {
+      tagOrderIds: string[];
+    };
+    mutableContext.tagOrderIds.push('plugin-only');
+    const mutableCapabilities = snapshot.boards.capabilities as {
+      updateBoardFields: string[];
+    };
+    mutableCapabilities.updateBoardFields.length = 0;
+    expect((await service.getAppState()).boards.semanticContext?.tagOrderIds).toEqual([
+      'last',
+      'first',
+    ]);
+    expect((await service.getAppState()).boards.capabilities?.updateBoardFields).toEqual([
+      'panels',
+      'cols',
+      'boardCols',
+    ]);
   });
 
   it('drops sync, misc.unsplashApiKey, and project.issueIntegrationCfgs', async () => {
@@ -1154,6 +2110,8 @@ describe('PluginBridgeService - getAppState credential redaction', () => {
           webDav: { password: 'WEBDAV-PWD' },
         },
       },
+      menuTree: { projectTree: [], tagTree: [] },
+      boards: { boardCfgs: [{ id: 'board-1', title: 'Board', cols: 1, panels: [] }] },
     });
 
     const snapshot = await service.getAppState();
@@ -1179,6 +2137,257 @@ describe('PluginBridgeService - getAppState credential redaction', () => {
     expect((snapshot.globalConfig.misc as Record<string, unknown>).isDarkMode).toBe(
       false,
     );
+    expect(snapshot.boards.boardCfgs).toEqual([
+      { id: 'board-1', title: 'Board', cols: 1, panels: [] },
+    ]);
+  });
+
+  it('detaches state and reports the effective pause without changing a series', async () => {
+    const taskTagIds = ['tag-1'];
+    const tagTaskIds = ['task-1'];
+    const repeatTagIds = ['tag-1'];
+    const counterCountOnDay = { '2026-07-12': 3 };
+    const miscNested = { enabled: true };
+    const taskEntities = {
+      'task-1': { ...DEFAULT_TASK, id: 'task-1', tagIds: taskTagIds },
+    };
+    const tagEntities = {
+      'tag-1': { id: 'tag-1', title: 'Tag', taskIds: tagTaskIds },
+    };
+    const noteEntities = {
+      'note-1': { id: 'note-1', content: 'Note', projectId: null },
+    };
+    const repeatEntities = {
+      'repeat-1': {
+        id: 'repeat-1',
+        projectId: null,
+        title: 'Repeat',
+        tagIds: repeatTagIds,
+        isPaused: true,
+        resumeOnDay: '2026-11-17',
+        repeatCycle: 'DAILY',
+        repeatEvery: 1,
+      },
+    };
+    const simpleCounterEntities = {
+      'counter-1': {
+        id: 'counter-1',
+        title: 'Counter',
+        type: SimpleCounterType.ClickCounter,
+        isEnabled: true,
+        countOnDay: counterCountOnDay,
+      },
+    };
+    const globalConfig = { misc: { nested: miscNested } };
+    store.setState({
+      tasks: { entities: taskEntities, ids: ['task-1'] },
+      projects: { entities: {}, ids: [] },
+      tag: { entities: tagEntities, ids: ['tag-1'] },
+      note: { entities: noteEntities, ids: ['note-1'], todayOrder: [] },
+      taskRepeatCfg: { entities: repeatEntities, ids: ['repeat-1'] },
+      simpleCounter: { entities: simpleCounterEntities, ids: ['counter-1'] },
+      globalConfig,
+      menuTree: { projectTree: [], tagTree: [] },
+      boards: { boardCfgs: [] },
+    });
+
+    const snapshot = await service.getAppState();
+
+    expect(Object.is(snapshot.tasks, taskEntities)).toBe(false);
+    expect(Object.is(snapshot.tasks['task-1'].tagIds, taskTagIds)).toBe(false);
+    expect(Object.is(snapshot.tags, tagEntities)).toBe(false);
+    expect(Object.is(snapshot.tags['tag-1'].taskIds, tagTaskIds)).toBe(false);
+    expect(Object.is(snapshot.notes, noteEntities)).toBe(false);
+    expect(Object.is(snapshot.taskRepeatCfgs, repeatEntities)).toBe(false);
+    expect(snapshot.taskRepeatCfgs['repeat-1'].isPaused).toBe(false);
+    expect(repeatEntities['repeat-1'].isPaused).toBe(true);
+    expect(Object.is(snapshot.taskRepeatCfgs['repeat-1'].tagIds, repeatTagIds)).toBe(
+      false,
+    );
+    expect(
+      Object.is(snapshot.simpleCounters['counter-1'].countOnDay, counterCountOnDay),
+    ).toBe(false);
+    expect(
+      Object.is((snapshot.globalConfig.misc as { nested: object }).nested, miscNested),
+    ).toBe(false);
+  });
+
+  it('returns a cloned menu tree snapshot', async () => {
+    const projectTree = [
+      {
+        id: 'folder-1',
+        k: MenuTreeKind.FOLDER,
+        name: 'Folder',
+        isExpanded: true,
+        children: [
+          {
+            id: 'nested-project-folder',
+            k: MenuTreeKind.FOLDER,
+            name: 'Nested Project Folder',
+            children: [
+              {
+                id: 'p-1',
+                k: MenuTreeKind.PROJECT,
+              },
+            ],
+          },
+        ],
+      },
+    ];
+    const tagTree = [
+      {
+        id: 'tag-folder',
+        k: MenuTreeKind.FOLDER,
+        name: 'Tag Folder',
+        children: [
+          {
+            id: 'nested-tag-folder',
+            k: MenuTreeKind.FOLDER,
+            name: 'Nested Tag Folder',
+            children: [
+              {
+                id: 't-1',
+                k: MenuTreeKind.TAG,
+              },
+            ],
+          },
+        ],
+      },
+    ];
+    store.setState({
+      tasks: { entities: {}, ids: [] },
+      projects: { entities: {}, ids: [] },
+      tag: { entities: {}, ids: [] },
+      note: { entities: {}, ids: [], todayOrder: [] },
+      taskRepeatCfg: { entities: {}, ids: [] },
+      simpleCounter: { entities: {}, ids: [] },
+      globalConfig: {},
+      menuTree: { projectTree, tagTree },
+      boards: { boardCfgs: [] },
+    });
+
+    const snapshot = await service.getAppState();
+
+    expect(snapshot.menuTree).toEqual({
+      projectTree: [
+        {
+          id: 'folder-1',
+          k: 'f',
+          name: 'Folder',
+          isExpanded: true,
+          children: [
+            {
+              id: 'nested-project-folder',
+              k: 'f',
+              name: 'Nested Project Folder',
+              children: [{ id: 'p-1', k: 'p' }],
+            },
+          ],
+        },
+      ],
+      tagTree: [
+        {
+          id: 'tag-folder',
+          k: 'f',
+          name: 'Tag Folder',
+          children: [
+            {
+              id: 'nested-tag-folder',
+              k: 'f',
+              name: 'Nested Tag Folder',
+              children: [{ id: 't-1', k: 't' }],
+            },
+          ],
+        },
+      ],
+    });
+    expect(Object.is(snapshot.menuTree?.projectTree, projectTree)).toBe(false);
+    expect(Object.is(snapshot.menuTree?.tagTree, tagTree)).toBe(false);
+
+    const folder = snapshot.menuTree?.projectTree[0];
+    expect(folder?.k).toBe(MenuTreeKind.FOLDER);
+    if (folder?.k === MenuTreeKind.FOLDER) {
+      expect(Object.is(folder.children, projectTree[0].children)).toBe(false);
+      const nestedFolder = folder.children[0];
+      if (nestedFolder?.k === MenuTreeKind.FOLDER) {
+        expect(
+          Object.is(nestedFolder.children, projectTree[0].children[0].children),
+        ).toBe(false);
+      }
+    }
+
+    const tagFolder = snapshot.menuTree?.tagTree[0];
+    expect(tagFolder?.k).toBe(MenuTreeKind.FOLDER);
+    if (tagFolder?.k === MenuTreeKind.FOLDER) {
+      expect(Object.is(tagFolder.children, tagTree[0].children)).toBe(false);
+      const nestedTagFolder = tagFolder.children[0];
+      if (nestedTagFolder?.k === MenuTreeKind.FOLDER) {
+        expect(Object.is(nestedTagFolder.children, tagTree[0].children[0].children)).toBe(
+          false,
+        );
+      }
+    }
+  });
+
+  it('returns a deeply cloned boards snapshot', async () => {
+    const boardCfgs = [
+      {
+        id: 'board-1',
+        title: 'Board',
+        cols: 1,
+        boardCols: 3,
+        panels: [
+          {
+            id: 'panel-1',
+            title: 'Panel',
+            taskIds: ['task-1'],
+            includedTagIds: ['tag-1'],
+            excludedTagIds: ['tag-2'],
+            projectIds: ['project-1'],
+            dueState: 'thisWeek',
+            deadlineState: 'today',
+            estimateRule: '1800000',
+            timeSpentRule: 'none',
+            priorityRule: '3',
+            isUntagged: false,
+            sortKey: 'deadline',
+            taskDoneState: 1,
+            scheduledState: 1,
+            isParentTasksOnly: false,
+          },
+        ],
+      },
+    ];
+    store.setState({
+      tasks: { entities: {}, ids: [] },
+      projects: { entities: {}, ids: [] },
+      tag: { entities: {}, ids: [] },
+      note: { entities: {}, ids: [], todayOrder: [] },
+      taskRepeatCfg: { entities: {}, ids: [] },
+      simpleCounter: { entities: {}, ids: [] },
+      globalConfig: {},
+      menuTree: { projectTree: [], tagTree: [] },
+      boards: { boardCfgs },
+    });
+
+    const snapshot = await service.getAppState();
+    const panel = snapshot.boards.boardCfgs[0].panels[0];
+
+    expect(snapshot.boards.boardCfgs).toEqual(boardCfgs);
+    expect(Object.is(snapshot.boards.boardCfgs, boardCfgs)).toBe(false);
+    expect(Object.is(snapshot.boards.boardCfgs[0], boardCfgs[0])).toBe(false);
+    expect(Object.is(snapshot.boards.boardCfgs[0].panels, boardCfgs[0].panels)).toBe(
+      false,
+    );
+    expect(Object.is(panel, boardCfgs[0].panels[0])).toBe(false);
+    expect(Object.is(panel.taskIds, boardCfgs[0].panels[0].taskIds)).toBe(false);
+    expect(Object.is(panel.includedTagIds, boardCfgs[0].panels[0].includedTagIds)).toBe(
+      false,
+    );
+    expect(Object.is(panel.excludedTagIds, boardCfgs[0].panels[0].excludedTagIds)).toBe(
+      false,
+    );
+    expect(Object.is(panel.projectIds, boardCfgs[0].panels[0].projectIds)).toBe(false);
   });
 });
 

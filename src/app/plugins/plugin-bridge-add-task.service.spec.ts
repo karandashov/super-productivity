@@ -46,6 +46,7 @@ describe('PluginBridgeService.addTask() — subtask creation', () => {
     taskService: jasmine.SpyObj<TaskService>;
   } => {
     const storeSpy = jasmine.createSpyObj('Store', ['select', 'dispatch']);
+    storeSpy.select.and.returnValue(of({}));
     const taskServiceSpy = jasmine.createSpyObj('TaskService', [
       'allTasks$',
       'createNewTaskWithDefaults',
@@ -358,6 +359,9 @@ describe('PluginBridgeService.addTask() — subtask creation', () => {
       timeEstimate: 'forwarded',
       isDone: 'forwarded',
       dueDay: 'forwarded',
+      deadlineDay: 'forwarded',
+      deadlineWithTime: 'forwarded',
+      deadlineRemindAt: 'forwarded',
       projectId: 'forwarded',
       // Set on main tasks; the addSubTask reducer forces [] on subtasks.
       tagIds: 'parentInherited',
@@ -373,6 +377,9 @@ describe('PluginBridgeService.addTask() — subtask creation', () => {
       timeEstimate: 1234,
       isDone: true,
       dueDay: '2026-08-07',
+      deadlineDay: '2026-08-08',
+      deadlineWithTime: 1786183200000,
+      deadlineRemindAt: 1786179600000,
       projectId: 'p1',
       tagIds: ['t1'],
     };

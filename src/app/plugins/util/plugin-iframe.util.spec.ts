@@ -641,6 +641,39 @@ describe('handlePluginMessage()', () => {
     );
   });
 
+  it('routes guarded deletion with both arguments and never calls the unguarded method', async () => {
+    const deleteTaskIfUnchanged = jasmine
+      .createSpy('deleteTaskIfUnchanged')
+      .and.resolveTo();
+    const deleteTask = jasmine.createSpy('deleteTask');
+    const config = createConfig({
+      createBoundMethods: () => ({}),
+      deleteTaskIfUnchanged,
+      deleteTask,
+    } as unknown as PluginBridgeService);
+    const hash = 'a'.repeat(64);
+    expect(createPluginApiScript(config)).toContain(
+      "callApi('deleteTaskIfUnchanged', [taskId, stateHash])",
+    );
+
+    await handlePluginMessage(
+      {
+        data: {
+          type: PluginIframeMessageType.API_CALL,
+          bridgeToken: 'test-bridge-token',
+          bridgeGeneration: 4,
+          method: 'deleteTaskIfUnchanged',
+          callId: 1,
+          args: ['guarded', hash],
+        },
+        source: { postMessage: jasmine.createSpy('postMessage') },
+      } as unknown as MessageEvent,
+      config,
+    );
+    expect(deleteTaskIfUnchanged).toHaveBeenCalledOnceWith('guarded', hash);
+    expect(deleteTask).not.toHaveBeenCalled();
+  });
+
   it('generates iframe code that waits for async dialog button handlers', () => {
     const script = createPluginApiScript(
       createConfig({ createBoundMethods: () => ({}) } as unknown as PluginBridgeService),

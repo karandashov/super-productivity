@@ -11,6 +11,11 @@ import {
   PluginAPI as PublicPluginAPI,
   Task,
 } from '@super-productivity/plugin-api';
+import type {
+  PluginAppState,
+  PluginMenuTreeFolderNode,
+  PluginMenuTreeNode,
+} from '@super-productivity/plugin-api';
 
 describe('PluginAPI', () => {
   let pluginAPI: PluginAPI;
@@ -98,6 +103,20 @@ describe('PluginAPI', () => {
       taskRepeatCfgs: {},
       simpleCounters: {},
       globalConfig: { theme: 'light' },
+      menuTree: {
+        projectTree: [
+          {
+            id: 'folder-1',
+            k: 'f',
+            name: 'Folder',
+            children: [{ id: 'project-1', k: 'p' }],
+          },
+        ],
+        tagTree: [{ id: 'tag-1', k: 't' }],
+      },
+      boards: {
+        boardCfgs: [{ id: 'board-1', title: 'Board', cols: 1, panels: [] }],
+      },
     });
 
     const mockI18nService = jasmine.createSpyObj('PluginI18nService', [
@@ -189,6 +208,46 @@ describe('PluginAPI', () => {
       expect(
         (pluginAPI as unknown as { _boundMethods?: unknown })._boundMethods,
       ).toBeUndefined();
+    });
+  });
+
+  describe('public menu tree types', () => {
+    it('keeps default folder nodes assignable to the broad menu tree node alias', () => {
+      const folderDefault: PluginMenuTreeFolderNode = {
+        id: 'folder-1',
+        k: 'f',
+        name: 'Folder',
+        children: [
+          { id: 'project-1', k: 'p' },
+          { id: 'tag-1', k: 't' },
+        ],
+      };
+      const node: PluginMenuTreeNode = folderDefault;
+
+      expect(node).toEqual(folderDefault);
+    });
+
+    it('keeps menuTree required on PluginAppState snapshots', () => {
+      const appState = {
+        tasks: {},
+        projects: {},
+        tags: {},
+        notes: {},
+        taskRepeatCfgs: {},
+        simpleCounters: {},
+        globalConfig: {},
+        menuTree: {
+          projectTree: [],
+          tagTree: [],
+        },
+        boards: {
+          boardCfgs: [],
+        },
+      } satisfies PluginAppState;
+      const projectTree = appState.menuTree.projectTree;
+
+      expect(projectTree).toEqual([]);
+      expect(appState.boards.boardCfgs).toEqual([]);
     });
   });
 
@@ -319,6 +378,20 @@ describe('PluginAPI', () => {
         taskRepeatCfgs: {},
         simpleCounters: {},
         globalConfig: { theme: 'light' },
+        menuTree: {
+          projectTree: [
+            {
+              id: 'folder-1',
+              k: 'f',
+              name: 'Folder',
+              children: [{ id: 'project-1', k: 'p' }],
+            },
+          ],
+          tagTree: [{ id: 'tag-1', k: 't' }],
+        },
+        boards: {
+          boardCfgs: [{ id: 'board-1', title: 'Board', cols: 1, panels: [] }],
+        },
       });
       expect(mockBridge.getAppState).toHaveBeenCalledTimes(1);
     });

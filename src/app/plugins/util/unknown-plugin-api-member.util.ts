@@ -41,6 +41,7 @@ const PLUGIN_API_MEMBERS: Record<keyof PluginAPIInterface, true> = {
   updateTask: true,
   addTask: true,
   deleteTask: true,
+  deleteTaskIfUnchanged: true,
   batchUpdateForProject: true,
   getAllProjects: true,
   addProject: true,

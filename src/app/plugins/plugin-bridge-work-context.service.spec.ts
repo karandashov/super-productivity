@@ -91,6 +91,8 @@ describe('PluginBridgeService.workContext — header buttons + embed slot', () =
     const globalConfigSpy = {
       cfg: cfgSignal,
     } as unknown as GlobalConfigService;
+    const storeSpy = jasmine.createSpyObj('Store', ['select', 'dispatch']);
+    storeSpy.select.and.returnValue(of({}));
 
     TestBed.configureTestingModule({
       providers: [
@@ -102,7 +104,7 @@ describe('PluginBridgeService.workContext — header buttons + embed slot', () =
         PluginBridgeService,
         {
           provide: Store,
-          useValue: jasmine.createSpyObj('Store', ['select', 'dispatch']),
+          useValue: storeSpy,
         },
         {
           provide: TaskService,

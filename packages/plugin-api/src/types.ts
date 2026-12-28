@@ -672,6 +672,93 @@ export interface PluginSimpleCounterFull {
   countOnDay: { [day: string]: number };
 }
 
+export interface PluginMenuTreeProjectNode {
+  readonly id: string;
+  readonly k: 'p';
+}
+
+export interface PluginMenuTreeTagNode {
+  readonly id: string;
+  readonly k: 't';
+}
+
+export interface PluginMenuTreeFolderNode<TChildNode = PluginMenuTreeNode> {
+  readonly id: string;
+  readonly k: 'f';
+  readonly name: string;
+  readonly children: readonly TChildNode[];
+  readonly isExpanded?: boolean;
+}
+
+export type PluginProjectMenuTreeNode =
+  | PluginMenuTreeProjectNode
+  | PluginMenuTreeFolderNode<PluginProjectMenuTreeNode>;
+
+export type PluginTagMenuTreeNode =
+  | PluginMenuTreeTagNode
+  | PluginMenuTreeFolderNode<PluginTagMenuTreeNode>;
+
+export type PluginMenuTreeNode =
+  | PluginMenuTreeProjectNode
+  | PluginMenuTreeTagNode
+  | PluginMenuTreeFolderNode<PluginMenuTreeNode>;
+
+export interface PluginMenuTreeState {
+  readonly projectTree: readonly PluginProjectMenuTreeNode[];
+  readonly tagTree: readonly PluginTagMenuTreeNode[];
+}
+
+export type PluginBoardSortField = 'dueDate' | 'created' | 'title' | 'timeEstimate';
+export type PluginBoardMatchMode = 'all' | 'any';
+
+export interface PluginBoardPanelCfg {
+  readonly id: string;
+  readonly title: string;
+  readonly taskIds: readonly string[];
+  readonly includedTagIds: readonly string[];
+  readonly excludedTagIds: readonly string[];
+  readonly includedTagsMatch?: PluginBoardMatchMode;
+  readonly excludedTagsMatch?: PluginBoardMatchMode;
+  readonly projectIds?: readonly string[];
+  readonly taskDoneState: number;
+  readonly scheduledState: number;
+  readonly isParentTasksOnly: boolean;
+  readonly sortBy?: PluginBoardSortField;
+  readonly sortDir?: 'asc' | 'desc';
+  readonly sortByDue?: 'off' | 'asc' | 'desc';
+  readonly backlogState?: number;
+  readonly dueState?: string;
+  readonly deadlineState?: string;
+  readonly estimateRule?: string;
+  readonly timeSpentRule?: string;
+  readonly priorityRule?: string;
+  readonly isUntagged?: boolean;
+  readonly sortKey?: string;
+}
+
+export interface PluginBoardCfg {
+  readonly id: string;
+  readonly title: string;
+  readonly cols: number;
+  readonly boardCols?: number;
+  readonly panels: readonly PluginBoardPanelCfg[];
+}
+
+export interface PluginBoardsState {
+  readonly boardCfgs: readonly Readonly<PluginBoardCfg>[];
+  readonly contractVersion?: 20;
+  readonly capabilities?: {
+    readonly updateBoardFields: readonly ('panels' | 'cols' | 'boardCols')[];
+  };
+  readonly semanticContext?: {
+    readonly todayStr: string;
+    readonly startOfNextDayDiffMs: number;
+    readonly firstDayOfWeek: number;
+    readonly language: string;
+    readonly tagOrderIds: readonly string[];
+  };
+}
+
 export interface PluginAppState {
   readonly tasks: Readonly<{ [id: string]: Readonly<Task> }>;
   readonly projects: Readonly<{ [id: string]: Readonly<Project> }>;
@@ -682,6 +769,8 @@ export interface PluginAppState {
     [id: string]: Readonly<PluginSimpleCounterFull>;
   }>;
   readonly globalConfig: Readonly<Record<string, unknown>>;
+  readonly menuTree: Readonly<PluginMenuTreeState>;
+  readonly boards: Readonly<PluginBoardsState>;
 }
 
 export interface PluginRequestOptions extends PluginHttpOptions {
@@ -844,9 +933,9 @@ export interface PluginAPI {
 
   /**
    * Returns a complete read-only snapshot of the application state including
-   * tasks, projects, tags, notes, task repeat configurations, simple counters
-   * and global config. The snapshot is taken at the moment of the call and
-   * does not update reactively.
+   * tasks, projects, tags, notes, task repeat configurations, simple counters,
+   * global config, and menu tree folders/order. The snapshot is taken at the
+   * moment of the call and does not update reactively.
    */
   getAppState(): Promise<PluginAppState>;
 
@@ -873,6 +962,9 @@ export interface PluginAPI {
   addTask(taskData: PluginCreateTaskData): Promise<string>;
 
   deleteTask(taskId: string): Promise<void>;
+
+  /** Deletes one inactive, open top-level leaf only if the MCP Bridge v1 snapshot still matches. */
+  deleteTaskIfUnchanged(taskId: string, expectedStateHash: string): Promise<void>;
 
   batchUpdateForProject(request: BatchUpdateRequest): Promise<BatchUpdateResult>;
 
@@ -1075,6 +1167,12 @@ export interface PluginCreateTaskData {
   isDone?: boolean;
   /** Due date as ISO date string (YYYY-MM-DD) */
   dueDay?: string | null;
+  /** Deadline date as ISO date string (YYYY-MM-DD) */
+  deadlineDay?: string | null;
+  /** Deadline as Unix timestamp (ms) */
+  deadlineWithTime?: number | null;
+  /** Deadline reminder as Unix timestamp (ms) */
+  deadlineRemindAt?: number | null;
   /**
    * Keep the title verbatim: skip short syntax parsing (`#tag`, `@date`,
    * `+project`, `30m/1h`). Set this when the title comes from user content or

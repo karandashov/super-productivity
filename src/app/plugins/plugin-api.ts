@@ -281,6 +281,10 @@ export class PluginAPI implements PluginAPIInterface {
     return this.#pluginBridge.deleteTask(taskId);
   }
 
+  async deleteTaskIfUnchanged(taskId: string, expectedStateHash: string): Promise<void> {
+    return this.#pluginBridge.deleteTaskIfUnchanged(taskId, expectedStateHash);
+  }
+
   async getAllProjects(): Promise<Project[]> {
     PluginLog.log(`Plugin ${this.#pluginId} requested all projects`);
     const projects = await this.#pluginBridge.getAllProjects();

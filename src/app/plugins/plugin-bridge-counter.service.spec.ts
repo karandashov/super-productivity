@@ -56,6 +56,7 @@ describe('PluginBridgeService.setCounter()', () => {
 
   beforeEach(() => {
     const storeSpy = jasmine.createSpyObj('Store', ['select', 'dispatch']);
+    storeSpy.select.and.returnValue(of([]));
     const taskServiceSpy = jasmine.createSpyObj('TaskService', ['allTasks$']);
     const projectServiceSpy = jasmine.createSpyObj('ProjectService', ['list$']);
     const tagServiceSpy = jasmine.createSpyObj('TagService', ['getTags$']);

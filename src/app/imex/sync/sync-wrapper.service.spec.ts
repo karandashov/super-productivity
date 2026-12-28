@@ -2913,6 +2913,36 @@ describe('SyncWrapperService', () => {
       );
     });
 
+    for (const [status, expectedSnack] of [
+      [423, { msg: T.F.SYNC.S.ERROR_REMOTE_FILE_LOCKED, type: 'ERROR' }],
+      [
+        507,
+        {
+          msg: T.F.SYNC.S.ERROR_REMOTE_STORAGE_FULL,
+          type: 'ERROR',
+          config: { duration: 12000 },
+        },
+      ],
+    ] as const) {
+      it(`handles a WebDAV upload ${status} without destructive recovery`, async () => {
+        configSubject.next(createMockSyncConfig(SyncProviderId.WebDAV));
+        mockProviderManager.getActiveProvider.and.returnValue({
+          id: SyncProviderId.WebDAV,
+        } as SyncProviderBase<SyncProviderId.WebDAV>);
+        const forceUpload = spyOn(service, 'forceUpload');
+        mockSyncService.uploadPendingOps.and.rejectWith(
+          new HttpNotOkAPIError(new Response(null, { status })),
+        );
+
+        expect(await service.sync()).toBe('HANDLED_ERROR');
+        expect(mockProviderManager.setSyncStatus).toHaveBeenCalledWith('ERROR');
+        expect(mockSnackService.open).toHaveBeenCalledOnceWith(expectedSnack);
+        expect(forceUpload).not.toHaveBeenCalled();
+        expect(mockProviderManager.clearAuthCredentials).not.toHaveBeenCalled();
+        expect(mockMatDialog.open).not.toHaveBeenCalled();
+      });
+    }
+
     it('should handle unknown errors with generic snack', async () => {
       mockSyncService.downloadRemoteOps.and.returnValue(
         Promise.reject(new Error('Some unexpected error')),
