@@ -1,3 +1,6 @@
+> **Форк с поддержкой MCP Bridge.** [Сборка, установка и пример создания доски](integrations/super-productivity-mcp/README.md) · [Изменения относительно оригинала](docs/fork.md) · [Задачи форка](https://github.com/karandashov/super-productivity/issues).
+> Ссылки на скачивание ниже ведут на официальные версии без патчей этого форка.
+
 <a href="https://super-productivity.com/"><img alt="Banner" src="docs/screens/banner.png"/></a>
 
 <p align="center">

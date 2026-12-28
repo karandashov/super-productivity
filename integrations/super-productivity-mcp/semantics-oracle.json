@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "status": "SOURCE_DERIVED_FIXTURES",
+  "upstream_tag": "v20.0.0",
+  "upstream_commit": "4db0e11236bc784d3184a9e252930b4bd53df823",
+  "case_count": 9,
+  "board_cols": {"minimum": 2, "integer": true, "upstream_maximum": null},
+  "critical_cases": [
+    {"id":"K07","panel":{"isUntagged":true,"includedTagIds":["A"]},"task":{"tagIds":["A"]},"expected_match":true},
+    {"id":"K12","panel":{"dueState":"today","scheduledState":3},"task":{},"expected_match":true},
+    {"id":"K13","panel":{"dueState":"none","scheduledState":3},"task":{},"expected_match":true},
+    {"id":"K24","panel":{"timeSpentRule":"none"},"task":{"timeSpent":0,"timeSpentOnDay":{"x":60000}},"expected_match":true},
+    {"id":"K25","panel":{"timeSpentRule":"60000"},"task":{"timeSpent":60000,"timeSpentOnDay":{}},"expected_match":false},
+    {"id":"K26","panel":{"priorityRule":"3"},"task":{"priority":"high"},"expected_match":true},
+    {"id":"K28","panel":{"sortBy":"created","sortKey":"priority"},"expected_sort_key":"created"},
+    {"id":"K32","matched_ids":["A","B","C"],"manual_ids":["C","A","C","gone"],"expected_ids":["C","A","B"]},
+    {"id":"K38","board":{"cols":1,"boardCols":101,"panels":[]},"layout":"board","expected_changes":{"cols":101}}
+  ],
+  "context_required": ["todayStr","startOfNextDayDiffMs","firstDayOfWeek","localTimezone","uiLanguage","tagMenuOrder","activeProjectIds","projectBacklogTaskIds"],
+  "hash_task_fields": ["id","title","created","projectId","tagIds","isDone","parentId","dueDay","dueWithTime","deadlineDay","deadlineWithTime","timeEstimate","timeSpent","timeSpentOnDay","priority"],
+  "limitations": ["Examples derived from upstream source, not executed test results","No live SP or MCP access in this track","Upper API write bound may be an adapter safety policy but is not upstream semantics"]
+}

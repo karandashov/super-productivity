@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+release/mcp/build/
+release/mcp/dist/
+release/plugin/plugin.js
+source/kanban20-selected-upstream.ts
+source/kanban20-upstream.js
+upstream-source-manifest.json
+SHA256SUMS
+superproductivity-mcp-*.tar.gz
+superproductivity-mcp-plugin-*.zip
+pair-check.json
+parity.json
+version-check.json
